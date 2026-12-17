@@ -3,6 +3,9 @@
 library(tidyverse)
 library(PurpleAir)
 
+# Set working directory
+# setwd("~/Documents/C5 Fellowship/R")
+
 # Create functions to calculate US EPA AQI, from PurpleAir Community
 aqiFromPM <- function(pm) {
   #                                     AQI         RAW PM2.5
@@ -38,26 +41,26 @@ calcAQI <- function(Cp, Ih, Il, BPh, BPl) {
   return(round((a/b) * c + Il))
 }
 
-# Add PurpleAir API key to environment
-Sys.setenv(PURPLE_AIR_API_KEY = "800BD95C-6DB2-11F1-B596-4201AC1DC123")
+# Add PurpleAir API key to environment - use your own API key from PurpleAir here
+Sys.setenv(PURPLE_AIR_API_KEY = "")
 
 # Check which API key is in the environment
 # check_api_key()
 
 # Set start/end time points
-start <- "2026-07-23"
-end <- "2026-08-01"
+start <- "2026-09-01"
+end <- "2026-10-01"
 
-# Set sensor index number
-index <- 159355
+# Set sensor index number - use the sensor index number for whichever sensor you are downloading
+index <- 111111
 
 # Get data about the sensor
 sensor_data <- as.data.frame(get_sensor_data(sensor_index = index,
-                fields = c("name",
-                           "latitude",
-                           "longitude",
-                           "last_seen")
-                )
+                                             fields = c("name",
+                                                        "latitude",
+                                                        "longitude",
+                                                        "last_seen")
+)
 )
 
 # Download historical data between two time points for both Channel A and Channel B
@@ -68,23 +71,27 @@ sensor_history <-
                "temperature",
                "pressure",
                "pm2.5_atm_a",
-               "pm2.5_atm_b"),
+               "pm2.5_atm_b",
+               "pm10.0_atm_a",
+               "pm10.0_atm_b"),
     average = "10min",
     start_timestamp = as.POSIXct(start),
     end_timestamp = as.POSIXct(end)
-    )
+  )
 
 # Combine sensor data and sensor history
 data <- cbind(sensor_data[rep(1, nrow(sensor_history)), , drop = FALSE], 
-                sensor_history)
+              sensor_history)
 
 # Add column calculating the difference between the two channel readings
-data$difference <- data$pm2.5_atm_a - data$pm2.5_atm_b
+data$pm2.5_difference <- data$pm2.5_atm_a - data$pm2.5_atm_b
+data$pm10.0_difference <- data$pm10.0_atm_a - data$pm10.0_atm_b
 
 # Add column averaging the readings between Channel A and B
 data$pm2.5_average = ((data$pm2.5_atm_a + data$pm2.5_atm_b)/2)
+data$pm10.0_average = ((data$pm10.0_atm_a + data$pm10.0_atm_b)/2)
 
-# Add calculated AQI and arrange columns
+# Add calculated AQI from PM2.5 and arrange columns
 data <- data %>%
   mutate(AQI = sapply(pm2.5_average, aqiFromPM)) %>% 
   select(name, everything()) %>% 
@@ -168,7 +175,7 @@ identify_downtime_periods <- function(missing_times_df, interval_minutes = 10) {
   return(missing_times_df)
 }
 
-# Create function to present a user friendly summery of any data gaps
+# Create function to present a user friendly summary of any data gaps
 qa_purpleair_monthly <- function(data, timestamp_col = "time_stamp", 
                                  interval_minutes = 10, export_file = NULL) {
   
@@ -177,7 +184,7 @@ qa_purpleair_monthly <- function(data, timestamp_col = "time_stamp",
     sink(export_file)
   }
   
-  cat("=== PurpleAir Monthly QA Report ===\n\n")
+  cat("=== PurpleAir Monthly QA Report for Sensor Index #", index, "===\n\n")
   
   gaps <- check_data_gaps(data, timestamp_col, interval_minutes)
   
@@ -194,20 +201,26 @@ qa_purpleair_monthly <- function(data, timestamp_col = "time_stamp",
     cat("\n")
   }
   
-  channels_disagree <- data[data$difference > 2.5 | data$difference < -2.5, ]
+  pm2.5_channels_disagree <- data[data$pm2.5_difference > 2.5 | data$pm2.5_difference < -2.5, ]
+  pm10.0_channels_disagree <- data[data$pm10.0_difference > 2.5 | data$pm10.0_difference < -2.5, ]
   
   cat("ADDITIONAL CHECKS:\n")
   cat("- Null/NA values in PM2.5_atm_a:", sum(is.na(data$pm2.5_atm_a)), 
       "| PM2.5_atm_b:", sum(is.na(data$pm2.5_atm_b)), "\n")
+  cat("- Null/NA values in PM10.0_atm_a:", sum(is.na(data$pm10.0_atm_a)), 
+      "| PM10.0_atm_b:", sum(is.na(data$pm10.0_atm_b)), "\n")
   cat("- Duplicate timestamps:", sum(duplicated(data[[timestamp_col]])), "\n")
   cat("- Date range:", 
       format(min(data[[timestamp_col]]), "%Y-%m-%d %H:%M:%S"), 
       "to", 
       format(max(data[[timestamp_col]]), "%Y-%m-%d %H:%M:%S"), 
       "\n")
-  cat("- Channel A and B readings deviate +/- 2.5 ug/m:", nrow(channels_disagree),
+  cat("- PM2.5 Channel A and B readings deviate +/- 2.5 ug/m:", nrow(pm2.5_channels_disagree),
       "instances\n")
-  cat("- Average deivation Channel A and B readings:", sum(data$difference)/nrow(data))
+  cat("- PM10.0 Channel A and B readings deviate +/- 2.5 ug/m:", nrow(pm10.0_channels_disagree),
+      "instances\n")
+  cat("- Average deviation PM2.5 Channel A and B readings:", sum(data$pm2.5_difference)/nrow(data), "\n")
+  cat("- Average deviation PM10.0 Channel A and B readings:", sum(data$pm10.0_difference)/nrow(data), "\n")
   
   # Close the file connection if one was opened
   if (!is.null(export_file)) {
@@ -218,3 +231,4 @@ qa_purpleair_monthly <- function(data, timestamp_col = "time_stamp",
 
 # Run monthly QA
 qa_purpleair_monthly(data, export_file = paste0(index, "_", start, "_to_", end, "_qa_report.txt"))
+
